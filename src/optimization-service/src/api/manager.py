@@ -6,7 +6,6 @@ import time
 import uuid
 from typing import Any, Dict, List, Tuple
 
-from constraints import collect_required_metrics, normalize_constraints, normalize_metric_names, summarize_constraints
 from execution_control import ExecutionControl, JobCancelled
 from job_store import JobStore
 from java_service_client import ProMServiceClient
@@ -19,6 +18,42 @@ from .manager_state import publish_event, public_job, public_progress, subscribe
 from .serialization import _build_experiment_export_archive
 
 
+SUPPORTED_METRICS = {
+    "fitness",
+    "precision",
+    "simplicity",
+    "generalisation",
+    "places",
+    "transitions",
+    "arcs",
+    "t_edges",
+    "cycl_complx",
+    "cfc",
+    "elc",
+    "ratio",
+    "joins",
+    "splits",
+}
+
+
+def normalize_metric_names(metrics: List[Any]) -> List[str]:
+    normalized: List[str] = []
+    seen = set()
+    for metric in list(metrics or []):
+        metric_name = str(metric or "").strip()
+        if not metric_name:
+            continue
+        if metric_name not in SUPPORTED_METRICS:
+            raise ValueError(f"unsupported metric: {metric_name}")
+        if metric_name in seen:
+            continue
+        seen.add(metric_name)
+        normalized.append(metric_name)
+    if not normalized:
+        raise ValueError("metrics must contain at least one metric")
+    return normalized
+
+
 class OptimizationJobManager:
     def __init__(self, default_service_url: str, db_url: str, java_service_timeout_seconds: int):
         self.default_service_url = default_service_url
@@ -27,8 +62,6 @@ class OptimizationJobManager:
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._subscribers: Dict[str, List[queue.Queue]] = {}
         self._lock = threading.Lock()
-        self._summarize_constraints = summarize_constraints
-
     def submit(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         if payload is None:
             payload = {}
@@ -42,8 +75,6 @@ class OptimizationJobManager:
             raise ValueError("'service_url' is required (or JAVA_SERVICE_URL env var)")
 
         metrics = normalize_metric_names(payload.get("metrics") or ["fitness", "precision", "simplicity", "generalisation"])
-        constraints = normalize_constraints(payload.get("constraints"))
-        required_metrics = collect_required_metrics(metrics, constraints)
         conformance_mode = payload.get("conformance_mode")
         excluded_miners = payload.get("excluded_miners", ["ilp"])
 
@@ -81,8 +112,6 @@ class OptimizationJobManager:
                 "log_path": log_path,
                 "service_url": service_url,
                 "metrics": metrics,
-                "constraints": constraints,
-                "required_metrics": required_metrics,
                 "conformance_mode": conformance_mode,
                 "excluded_miners": excluded_miners,
                 "discover": discover_cfg,
@@ -101,12 +130,11 @@ class OptimizationJobManager:
         worker = threading.Thread(target=self._run_job, args=(job_id,), daemon=True)
         worker.start()
         LOGGER.info(
-            "job queued job_id=%s execution=%s log_path=%s metrics=%s constraints=%s max_evaluations=%s population_size=%s n_workers=%s",
+            "job queued job_id=%s execution=%s log_path=%s metrics=%s max_evaluations=%s population_size=%s n_workers=%s",
             job_id,
             execution_name,
             log_path,
             ",".join(metrics),
-            summarize_constraints(constraints) or "-",
             discover_cfg["max_evaluations"],
             discover_cfg["population_size"],
             discover_cfg["n_workers"],
@@ -212,7 +240,6 @@ class OptimizationJobManager:
         experiment_id: str,
         weights: Dict[str, Any] | None,
         scope: str,
-        feasible_only: bool,
     ) -> Dict[str, Any]:
         experiment = self.job_store.get_experiment(experiment_id)
         solutions = self.job_store.get_experiment_solutions(experiment_id=experiment_id, scope=scope)
@@ -221,7 +248,6 @@ class OptimizationJobManager:
             solutions=solutions,
             raw_weights=weights,
             scope=scope,
-            feasible_only=feasible_only,
         )
 
     def get_experiment_export(self, experiment_id: str) -> Tuple[bytes, str]:

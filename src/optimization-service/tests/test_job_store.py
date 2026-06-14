@@ -229,7 +229,7 @@ class JobStoreRuntimeTest(unittest.TestCase):
                 self.assertEqual(1, persisted[0].member_index)
                 self.assertEqual([{"id": "p1"}], persisted[0].places)
                 self.assertFalse(persisted[1].is_pareto)
-                self.assertFalse(persisted[1].is_feasible)
+                self.assertTrue(persisted[1].is_feasible)
 
             exported = store.get_experiment_snapshot_solutions("exp-snap")
             self.assertEqual(2, len(exported))
